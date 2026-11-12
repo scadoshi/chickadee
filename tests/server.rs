@@ -1,9 +1,5 @@
 //! The TCP server end to end: a real listener on a random port, driven over sockets.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "a test: a failed setup or a wrong reply panics and fails it"
-)]
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};

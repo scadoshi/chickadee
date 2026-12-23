@@ -65,12 +65,12 @@ Chickadee is an LSM-tree (Log-Structured Merge-tree) key-value store.
 - Magic bytes (`0x4443`, "CD" in a hex dump) mark entry boundaries for corruption recovery
 - CRC32 checksums detect corrupt entries; the reader scans byte-by-byte past bad data
 - `sync_all()` is called after every write for durability
-- When the memtable exceeds 4MB, it is flushed to a new timestamped SSTable file
+- When the memtable exceeds 4MB, it is flushed to a new numbered SSTable file
 
 **Read path**
 - Reads check the memtable first, then scan SSTable files newest-to-oldest
 - Each SSTable has a bloom filter (k=7, 10 bits/key, ~1% false positive rate) for fast negative lookups
-- SSTable filenames are microsecond Unix timestamps, zero-padded, so lexicographic order = chronological order
+- SSTable filenames are file numbers that only go up, zero-padded, so sorting by name puts them in the order they were written
 
 **Deletes**
 - Delete writes a tombstone entry to both the WAL and memtable

@@ -21,8 +21,12 @@ impl Log {
     /// # Errors
     ///
     /// Any I/O error from reading, writing or deleting `SSTable` files.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a u64 file number never overflows"
+    )]
     pub fn compact(&mut self) -> anyhow::Result<()> {
-        // File names are timestamps, so descending order is newest first.
+        // File numbers only go up, so descending order is newest first.
         let mut entries: Vec<_> = fs::read_dir(&self.sstables_path)?.collect::<Result<_, _>>()?;
         entries.sort_by_key(|e| Reverse(e.file_name()));
         let to_delete: Vec<_> = entries.iter().map(fs::DirEntry::path).collect();
@@ -70,11 +74,13 @@ impl Log {
                 }
             }
             if memtable.should_flush() {
-                memtable.flush_to(self.sstables_path.clone())?;
+                memtable.flush_to(self.sstables_path.clone(), self.next_file_number)?;
+                self.next_file_number += 1;
             }
         }
         if !memtable.is_empty() {
-            memtable.flush_to(self.sstables_path.clone())?;
+            memtable.flush_to(self.sstables_path.clone(), self.next_file_number)?;
+            self.next_file_number += 1;
         }
         remove_originals(&to_delete)?;
         Ok(())
@@ -259,5 +265,34 @@ mod tests {
         paths.insert(1, dir.path().join("missing.sst"));
         remove_originals(&paths).unwrap_err();
         assert_eq!(log.get("a").unwrap(), None, "deleted key came back");
+    }
+
+    #[test]
+    fn flush_after_compact_keeps_compacted_output() {
+        let (_dir, mut log) = temp_log();
+        log.write(Entry::set("a", "1")).unwrap();
+        log.flush().unwrap();
+        log.compact().unwrap();
+        log.write(Entry::set("b", "2")).unwrap();
+        log.flush().unwrap();
+        assert!(log.get("a").unwrap().is_some());
+        assert!(log.get("b").unwrap().is_some());
+    }
+
+    #[test]
+    fn compact_past_flush_threshold_keeps_every_key() {
+        let (_dir, mut log) = temp_log();
+        // 9 MB in total, so the merge flushes more than once.
+        let value = "x".repeat(1 << 20);
+        for i in 0..9 {
+            log.write(Entry::set(format!("k{i}"), value.clone()))
+                .unwrap();
+            log.flush().unwrap();
+        }
+        log.compact().unwrap();
+        assert!(fs::read_dir(&log.sstables_path).unwrap().count() > 1);
+        for i in 0..9 {
+            assert!(log.get(format!("k{i}")).unwrap().is_some(), "k{i} was lost");
+        }
     }
 }

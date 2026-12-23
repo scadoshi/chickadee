@@ -10,6 +10,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom};
 use std::path::PathBuf;
 
+use anyhow::Context;
 pub use command::{Command, CommandError};
 pub use entry::Entry;
 use header::writer::HeaderWriter;
@@ -34,6 +35,7 @@ pub struct Log {
     memtable: MemTable,
     sstables_path: PathBuf,
     flush_count: u64,
+    next_file_number: u64,
 }
 
 impl Log {
@@ -62,17 +64,31 @@ impl Log {
             .write(true)
             .open(&wal_path)?;
         let memtable = MemTable::from_file(&mut wal_file)?;
-        // One SSTable per flush, so the file count is the flush count.
-        let flush_count = u64::try_from(
-            fs::read_dir(&sstables_path)?
-                .collect::<Result<Vec<_>, _>>()?
-                .len(),
-        )?;
+        let sstables = fs::read_dir(&sstables_path)?
+            .filter(|r| {
+                r.as_ref()
+                    .is_ok_and(|e| e.path().extension().is_some_and(|s| s == "sst"))
+                    || r.is_err()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Only sets when the next compaction runs, so the current file count is close enough.
+        let flush_count = u64::try_from(sstables.len())?;
+        let next_file_number = sstables
+            .iter()
+            .map(|e| {
+                let path = e.path();
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .with_context(|| format!("bad sstable file name: {}", path.display()))
+            })
+            .try_fold(0, |acc, n| anyhow::Ok(acc.max(n?.saturating_add(1))))?;
         Ok(Self {
             wal_file,
             memtable,
             sstables_path,
             flush_count,
+            next_file_number,
         })
     }
 
@@ -133,7 +149,7 @@ impl Log {
         self.get(key).map(|o| o.is_some())
     }
 
-    /// Writes all memtable entries, sorted by key, to a new timestamped `SSTable` file,
+    /// Writes all memtable entries, sorted by key, to a new numbered `SSTable` file,
     /// then truncates the WAL and clears the memtable. Every `COMPACT_EVERY_N_FLUSHES`
     /// flushes it also runs a compaction.
     ///
@@ -141,8 +157,14 @@ impl Log {
     ///
     /// Any I/O error from writing the new `SSTable` or truncating the WAL, or from
     /// the compaction that every `COMPACT_EVERY_N_FLUSHES`th flush runs.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a u64 file number never overflows"
+    )]
     pub fn flush(&mut self) -> anyhow::Result<()> {
-        self.memtable.flush_to(self.sstables_path.clone())?;
+        self.memtable
+            .flush_to(self.sstables_path.clone(), self.next_file_number)?;
+        self.next_file_number += 1;
         self.wal_file.set_len(0)?;
         self.wal_file.seek(SeekFrom::Start(0))?;
         self.flush_count = self.flush_count.saturating_add(1);

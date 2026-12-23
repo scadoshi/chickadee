@@ -3,7 +3,6 @@ use std::collections::btree_map::Values;
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 
@@ -68,15 +67,14 @@ impl MemTable {
         self.size() > FLUSH_THRESHOLD_MB * (1 << 20)
     }
 
-    /// Writes all entries in sorted key order to a new timestamped `SSTable` file under
-    /// `path`, then clears the memtable. A no-op when empty.
-    pub(crate) fn flush_to(&mut self, mut path: PathBuf) -> anyhow::Result<()> {
+    /// Writes all entries in sorted key order to a new `SSTable` file under `path`,
+    /// named by the zero-padded `file_number`, then clears the memtable. A no-op when empty.
+    pub(crate) fn flush_to(&mut self, mut path: PathBuf, file_number: u64) -> anyhow::Result<()> {
         if self.is_empty() {
             return Ok(());
         }
         std::fs::create_dir_all(&path)?;
-        let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros();
-        path.push(format!("{ts:020}.sst"));
+        path.push(format!("{file_number:020}.sst"));
         let mut file = OpenOptions::new()
             .truncate(true)
             .create(true)

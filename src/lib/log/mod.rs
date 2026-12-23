@@ -14,9 +14,9 @@ use anyhow::Context;
 pub use command::{Command, CommandError};
 pub use entry::Entry;
 use header::writer::HeaderWriter;
-
-use self::memtable::MemTable;
-use self::sstable::SSTable;
+pub use memtable::MemTable;
+pub use sstable::SSTable;
+pub use sstable::compact::Merge;
 
 /// Root of everything persisted.
 pub const DATA_PATH: &str = "data";
@@ -126,7 +126,7 @@ impl Log {
             let Some(mut sstable) = SSTable::from_path(dir_entry.path())? else {
                 continue;
             };
-            if sstable.bloom_filter().may_contain(key.as_ref().as_bytes()) {
+            if sstable.may_contain(key.as_ref()) {
                 while let Some(entry) = sstable.read_next_entry()? {
                     if entry.key() == key.as_ref() {
                         return match entry {

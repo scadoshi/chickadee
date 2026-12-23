@@ -13,8 +13,8 @@ use super::sstable::bloom_filter::BloomFilter;
 
 /// In-memory sorted map of the most recent entry per key. Tracks its own byte size so the
 /// log knows when to flush.
-#[derive(Debug)]
-pub(crate) struct MemTable {
+#[derive(Debug, Default)]
+pub struct MemTable {
     inner: BTreeMap<String, Entry>,
     size: u64,
 }
@@ -24,7 +24,7 @@ pub(super) const FLUSH_THRESHOLD_MB: u64 = 4;
 
 impl MemTable {
     /// Empty, with zero tracked size.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let inner = BTreeMap::<String, Entry>::new();
         let size = 0;
         Self { inner, size }
@@ -48,7 +48,11 @@ impl MemTable {
     /// Applies an entry: inserts for both `Set` and `Delete` (tombstones are stored like any
     /// other entry) and updates the tracked byte size. Returns the previous entry for the
     /// key, if any.
-    pub(crate) fn process(&mut self, entry: Entry) -> anyhow::Result<Option<Entry>> {
+    ///
+    /// # Errors
+    ///
+    /// An entry that does not serialize.
+    pub fn process(&mut self, entry: Entry) -> anyhow::Result<Option<Entry>> {
         if let Some(previous) = self.inner.get(entry.key()) {
             self.size = self.size.saturating_sub(Self::entry_size(previous)?);
         }
@@ -80,6 +84,18 @@ impl MemTable {
             .create(true)
             .write(true)
             .open(path)?;
+        self.write_to(&mut file)?;
+        file.sync_all()?;
+        self.clear();
+        Ok(())
+    }
+
+    /// Writes all entries in sorted key order to `file`, then the bloom filter footer.
+    ///
+    /// # Errors
+    ///
+    /// Any I/O error from writing to `file`.
+    pub fn write_to(&self, file: &mut (impl Write + Seek)) -> anyhow::Result<()> {
         // 10 bits per key is ideal for k=7
         let bit_count = self
             .len()
@@ -92,8 +108,6 @@ impl MemTable {
         }
         file.write_all(&bloom_filter)?;
         file.write_all(&u32::try_from(bit_count)?.to_le_bytes())?;
-        file.sync_all()?;
-        self.clear();
         Ok(())
     }
 
@@ -125,7 +139,7 @@ impl MemTable {
     }
 
     /// Entries in ascending key order.
-    pub(crate) fn values(&self) -> Values<'_, String, Entry> {
+    pub fn values(&self) -> Values<'_, String, Entry> {
         self.inner.values()
     }
 }

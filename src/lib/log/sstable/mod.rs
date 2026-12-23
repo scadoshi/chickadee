@@ -2,7 +2,7 @@ pub(super) mod bloom_filter;
 pub(super) mod compact;
 
 use std::fs::File;
-use std::io::Seek;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::Context;
@@ -15,13 +15,14 @@ use super::header::reader::HeaderReader;
 /// memtable.
 ///
 /// Each file holds wincode-encoded [`Entry`] records prefixed with the standard on-disk
-/// header, followed by a [`BloomFilter`] footer used to skip files that cannot contain a
-/// queried key.
+/// header, followed by a bloom filter footer used to skip files that cannot contain a
+/// queried key. The bytes come from a file on disk, or from anything else that reads and
+/// seeks.
 #[derive(Debug)]
-pub(super) struct SSTable {
+pub struct SSTable<F = File> {
     bloom_filter: BloomFilter,
     bloom_filter_pos: u64,
-    file: File,
+    file: F,
 }
 
 impl SSTable {
@@ -29,7 +30,19 @@ impl SSTable {
     /// cursor at the first entry. Returns `None` if the file is too small for a footer
     /// or holds no valid entry.
     pub(super) fn from_path(path: impl AsRef<Path>) -> anyhow::Result<Option<Self>> {
-        let mut file = File::open(path.as_ref())?;
+        Self::from_file(File::open(path.as_ref())?)
+    }
+}
+
+impl<F: Read + Seek> SSTable<F> {
+    /// Reads the bloom filter footer of an already open `file` and positions the cursor at
+    /// the first entry. Returns `None` if the file is too small for a footer or holds no
+    /// valid entry.
+    ///
+    /// # Errors
+    ///
+    /// Any I/O error from reading the file.
+    pub fn from_file(mut file: F) -> anyhow::Result<Option<Self>> {
         let Some(bloom_filter) = file.read_bloom_filter()? else {
             return Ok(None);
         };
@@ -37,10 +50,10 @@ impl SSTable {
             .checked_add(4)
             .context("bloom filter footer too large")?;
         let bloom_filter_pos = file
-            .metadata()?
-            .len()
+            .seek(SeekFrom::End(0))?
             .checked_sub(footer_len)
             .context("sstable shorter than its bloom filter footer")?;
+        file.rewind()?;
         if !HeaderReader::<Entry>::header_has_at_least_one(&mut file)? {
             return Ok(None);
         }
@@ -51,13 +64,18 @@ impl SSTable {
         }))
     }
 
-    /// The filter read from this file's footer.
-    pub(super) fn bloom_filter(&self) -> &BloomFilter {
-        &self.bloom_filter
+    /// Whether this file's bloom filter lets `key` through. `false` means the key is
+    /// definitely absent, `true` that it may be here.
+    pub fn may_contain(&self, key: &str) -> bool {
+        self.bloom_filter.may_contain(key.as_bytes())
     }
 
     /// `None` once the cursor reaches the bloom filter footer.
-    pub(super) fn read_next_entry(&mut self) -> anyhow::Result<Option<Entry>> {
+    ///
+    /// # Errors
+    ///
+    /// Any I/O error from reading the file.
+    pub fn read_next_entry(&mut self) -> anyhow::Result<Option<Entry>> {
         if self.file.stream_position()? > self.bloom_filter_pos {
             return Ok(None);
         }

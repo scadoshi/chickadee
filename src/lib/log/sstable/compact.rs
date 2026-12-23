@@ -1,8 +1,7 @@
-use std::cmp::Ordering;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek};
 use std::path::PathBuf;
 
 use super::SSTable;
@@ -45,6 +44,85 @@ impl MergeEntry {
     }
 }
 
+/// A k-way merge over sorted tables, given newest first. A heap holds the next entry of
+/// each table that has one left.
+#[derive(Debug)]
+pub struct Merge<F = File> {
+    sstables: Vec<SSTable<F>>,
+    heap: BinaryHeap<Reverse<MergeEntry>>,
+    previous_key: Option<String>,
+}
+
+impl<F: Read + Seek> Merge<F> {
+    /// Takes the tables newest first and reads the first entry of each into the heap.
+    ///
+    /// # Errors
+    ///
+    /// The first error among `sstables`, or any I/O error from reading one.
+    pub fn new(
+        sstables: impl IntoIterator<Item = anyhow::Result<SSTable<F>>>,
+    ) -> anyhow::Result<Self> {
+        let mut heap: BinaryHeap<Reverse<MergeEntry>> = BinaryHeap::new();
+        let sstables = sstables
+            .into_iter()
+            .enumerate()
+            .map(|(index, r)| {
+                r.and_then(|mut sst| {
+                    if let Some(entry) = sst.read_next_entry()? {
+                        heap.push(Reverse(MergeEntry::new(entry, index)));
+                    }
+                    Ok(sst)
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            sstables,
+            heap,
+            previous_key: None,
+        })
+    }
+
+    /// Takes the smallest key off the heap, refills the heap from the table it came from,
+    /// and adds the entry to `memtable` if it is the key's newest and not a tombstone.
+    /// Returns `false` once the heap is empty.
+    ///
+    /// # Errors
+    ///
+    /// Any I/O error from reading the table.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "table indexes come from enumerating sstables, so they are in bounds"
+    )]
+    pub fn step(&mut self, memtable: &mut MemTable) -> anyhow::Result<bool> {
+        let Some(Reverse(MergeEntry {
+            entry,
+            table_index: index,
+        })) = self.heap.pop()
+        else {
+            return Ok(false);
+        };
+        if let Some(entry) = self.sstables[index].read_next_entry()? {
+            self.heap.push(Reverse(MergeEntry::new(entry, index)));
+        }
+        // Equal keys pop together, newest file first, so a repeat of this key is stale.
+        if self.previous_key.as_ref().is_some_and(|p| p == entry.key()) {
+            return Ok(true);
+        }
+        self.previous_key = Some(entry.key().to_owned());
+        if matches!(entry, Entry::Set { .. }) {
+            memtable.process(entry)?;
+        }
+        Ok(true)
+    }
+
+    /// The entries waiting in the heap, each with the index of its table, in no set order.
+    pub fn heads(&self) -> impl Iterator<Item = (usize, &Entry)> {
+        self.heap
+            .iter()
+            .map(|Reverse(head)| (head.table_index, &head.entry))
+    }
+}
+
 impl Log {
     /// Compacts all `SSTable`s into a fresh set using a k-way merge.
     ///
@@ -58,47 +136,20 @@ impl Log {
     ///
     /// Any I/O error from reading, writing or deleting `SSTable` files.
     #[expect(
-        clippy::indexing_slicing,
         clippy::arithmetic_side_effects,
-        reason = "table indexes come from enumerating sstables, so they are in bounds; a u64 file number never overflows"
+        reason = "a u64 file number never overflows"
     )]
     pub fn compact(&mut self) -> anyhow::Result<()> {
         // File numbers only go up, so descending order is newest first.
         let mut entries: Vec<_> = fs::read_dir(&self.sstables_path)?.collect::<Result<_, _>>()?;
         entries.sort_unstable_by_key(|e| Reverse(e.file_name()));
         let to_delete: Vec<_> = entries.iter().map(fs::DirEntry::path).collect();
-        let mut heap: BinaryHeap<Reverse<MergeEntry>> = BinaryHeap::new();
-        let mut sstables = entries
+        let sstables = entries
             .into_iter()
-            .filter_map(|e| SSTable::from_path(e.path()).transpose())
-            .enumerate()
-            .map(|(index, r)| {
-                r.and_then(|mut sst| {
-                    if let Some(entry) = sst.read_next_entry()? {
-                        heap.push(Reverse(MergeEntry::new(entry, index)));
-                    }
-                    Ok(sst)
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .filter_map(|e| SSTable::from_path(e.path()).transpose());
+        let mut merge = Merge::new(sstables)?;
         let mut memtable = MemTable::new();
-        // Equal keys pop together, newest file first, so a repeat of this key is stale.
-        let mut previous_key = None::<String>;
-        while let Some(Reverse(MergeEntry {
-            entry,
-            table_index: index,
-        })) = heap.pop()
-        {
-            if let Some(entry) = sstables[index].read_next_entry()? {
-                heap.push(Reverse(MergeEntry::new(entry, index)));
-            }
-            if previous_key.as_ref().is_some_and(|p| p == entry.key()) {
-                continue;
-            }
-            previous_key = Some(entry.key().to_owned());
-            if matches!(entry, Entry::Set { .. }) {
-                memtable.process(entry)?;
-            }
+        while merge.step(&mut memtable)? {
             if memtable.should_flush() {
                 memtable.flush_to(self.sstables_path.clone(), self.next_file_number)?;
                 self.next_file_number += 1;

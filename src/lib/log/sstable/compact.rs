@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
+use std::io;
+use std::path::PathBuf;
 
 use super::SSTable;
 use crate::log::Log;
@@ -74,11 +76,17 @@ impl Log {
         if !memtable.is_empty() {
             memtable.flush_to(self.sstables_path.clone())?;
         }
-        for path in to_delete {
-            fs::remove_file(path)?;
-        }
+        remove_originals(&to_delete)?;
         Ok(())
     }
+}
+
+/// Deletes the compacted originals, given newest first. Stops at the first failure.
+fn remove_originals(newest_first: &[PathBuf]) -> io::Result<()> {
+    for path in newest_first.iter().rev() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -232,5 +240,24 @@ mod tests {
         log.flush().unwrap();
         log.compact().unwrap();
         assert!(log.get("a").unwrap().is_none());
+    }
+
+    #[test]
+    fn partial_removal_does_not_resurrect_deleted_key() {
+        let (dir, mut log) = temp_log();
+        log.write(Entry::set("a", "1")).unwrap();
+        log.flush().unwrap();
+        log.write(Entry::delete("a")).unwrap();
+        log.flush().unwrap();
+        let mut paths: Vec<_> = fs::read_dir(&log.sstables_path)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        paths.sort_by(|a, b| b.cmp(a));
+        assert_eq!(paths.len(), 2);
+        // A missing file between the two stops the removal halfway, as a crash would.
+        paths.insert(1, dir.path().join("missing.sst"));
+        remove_originals(&paths).unwrap_err();
+        assert_eq!(log.get("a").unwrap(), None, "deleted key came back");
     }
 }

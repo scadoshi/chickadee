@@ -78,7 +78,7 @@ Chickadee is an LSM-tree (Log-Structured Merge-tree) key-value store.
 - Compaction drops tombstone winners so they don't accumulate
 
 **Compaction**
-- Every 10 flushes, all SSTables are merged via a k-way merge
+- Every 10 flushes, all SSTables are merged via a k-way merge, using a binary heap to pick the next smallest key
 - Files are processed in sorted key order simultaneously; the newest SSTable wins on duplicate keys
 - Original SSTables are replaced by the compacted output
 

@@ -47,7 +47,7 @@ where
             if self.reader.read_line(&mut line)? == 0 {
                 break;
             }
-            match Command::try_from(line.trim()) {
+            match line.trim().parse::<Command>() {
                 Ok(Command::Quit) => break,
                 Ok(cmd) => {
                     let mut guard = log

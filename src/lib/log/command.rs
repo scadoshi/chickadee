@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::str::FromStr;
 
 use thiserror::Error;
 
@@ -39,12 +40,12 @@ pub enum Command {
     Help,
 }
 
-impl TryFrom<&str> for Command {
-    type Error = CommandError;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl FromStr for Command {
+    type Err = CommandError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let mut parts = value.split_whitespace();
         let Some(command_str) = parts.next().map(str::to_lowercase) else {
-            return Err(Self::Error::MissingRequiredArguments);
+            return Err(Self::Err::MissingRequiredArguments);
         };
 
         match command_str.as_str() {
@@ -53,34 +54,34 @@ impl TryFrom<&str> for Command {
                     parts.next().map(std::string::ToString::to_string),
                     parts.next().map(std::string::ToString::to_string),
                 ) else {
-                    return Err(Self::Error::MissingRequiredArguments);
+                    return Err(Self::Err::MissingRequiredArguments);
                 };
                 if parts.next().is_some() {
-                    return Err(Self::Error::TooManyArguments);
+                    return Err(Self::Err::TooManyArguments);
                 }
                 Ok(Self::Set { key, value })
             }
             "get" | "g" => {
                 let Some(key) = parts.next().map(std::string::ToString::to_string) else {
-                    return Err(Self::Error::MissingRequiredArguments);
+                    return Err(Self::Err::MissingRequiredArguments);
                 };
                 if parts.next().is_some() {
-                    return Err(Self::Error::TooManyArguments);
+                    return Err(Self::Err::TooManyArguments);
                 }
                 Ok(Self::Get { key })
             }
             "delete" | "del" | "d" => {
                 let Some(key) = parts.next().map(std::string::ToString::to_string) else {
-                    return Err(Self::Error::MissingRequiredArguments);
+                    return Err(Self::Err::MissingRequiredArguments);
                 };
                 if parts.next().is_some() {
-                    return Err(Self::Error::TooManyArguments);
+                    return Err(Self::Err::TooManyArguments);
                 }
                 Ok(Self::Delete { key })
             }
             "quit" | "q" | "exit" => Ok(Self::Quit),
             "help" | "h" => Ok(Self::Help),
-            _ => Err(Self::Error::UnrecognizedCommand),
+            _ => Err(Self::Err::UnrecognizedCommand),
         }
     }
 }
@@ -170,7 +171,7 @@ mod tests {
     #[test]
     fn command_set_from_standard() {
         assert!(matches!(
-            Command::try_from("set a b"),
+            "set a b".parse::<Command>(),
             Ok(Command::Set { .. })
         ));
     }
@@ -178,7 +179,7 @@ mod tests {
     #[test]
     fn command_set_from_alias_s() {
         assert!(matches!(
-            Command::try_from("s a b"),
+            "s a b".parse::<Command>(),
             Ok(Command::Set { .. })
         ));
     }
@@ -186,20 +187,20 @@ mod tests {
     #[test]
     fn command_get_from_standard() {
         assert!(matches!(
-            Command::try_from("get a"),
+            "get a".parse::<Command>(),
             Ok(Command::Get { .. })
         ));
     }
 
     #[test]
     fn command_get_from_alias_g() {
-        assert!(matches!(Command::try_from("g a"), Ok(Command::Get { .. })));
+        assert!(matches!("g a".parse::<Command>(), Ok(Command::Get { .. })));
     }
 
     #[test]
     fn command_delete_from_standard() {
         assert!(matches!(
-            Command::try_from("delete a"),
+            "delete a".parse::<Command>(),
             Ok(Command::Delete { .. })
         ));
     }
@@ -207,7 +208,7 @@ mod tests {
     #[test]
     fn command_delete_from_alias_del() {
         assert!(matches!(
-            Command::try_from("del a"),
+            "del a".parse::<Command>(),
             Ok(Command::Delete { .. })
         ));
     }
@@ -215,40 +216,40 @@ mod tests {
     #[test]
     fn command_delete_from_alias_d() {
         assert!(matches!(
-            Command::try_from("d a"),
+            "d a".parse::<Command>(),
             Ok(Command::Delete { .. })
         ));
     }
 
     #[test]
     fn command_quit_from_standard() {
-        assert!(matches!(Command::try_from("quit"), Ok(Command::Quit)));
+        assert!(matches!("quit".parse::<Command>(), Ok(Command::Quit)));
     }
 
     #[test]
     fn command_quit_from_alias_q() {
-        assert!(matches!(Command::try_from("q"), Ok(Command::Quit)));
+        assert!(matches!("q".parse::<Command>(), Ok(Command::Quit)));
     }
 
     #[test]
     fn command_quit_from_alias_exit() {
-        assert!(matches!(Command::try_from("exit"), Ok(Command::Quit)));
+        assert!(matches!("exit".parse::<Command>(), Ok(Command::Quit)));
     }
 
     #[test]
     fn command_help_from_standard() {
-        assert!(matches!(Command::try_from("help"), Ok(Command::Help)));
+        assert!(matches!("help".parse::<Command>(), Ok(Command::Help)));
     }
 
     #[test]
     fn command_help_from_alias_h() {
-        assert!(matches!(Command::try_from("h"), Ok(Command::Help)));
+        assert!(matches!("h".parse::<Command>(), Ok(Command::Help)));
     }
 
     #[test]
     fn command_err_empty_input() {
         assert!(matches!(
-            Command::try_from(""),
+            "".parse::<Command>(),
             Err(CommandError::MissingRequiredArguments)
         ));
     }
@@ -256,7 +257,7 @@ mod tests {
     #[test]
     fn command_err_set_missing_value() {
         assert!(matches!(
-            Command::try_from("set a"),
+            "set a".parse::<Command>(),
             Err(CommandError::MissingRequiredArguments)
         ));
     }
@@ -264,7 +265,7 @@ mod tests {
     #[test]
     fn command_err_set_missing_key_and_value() {
         assert!(matches!(
-            Command::try_from("set"),
+            "set".parse::<Command>(),
             Err(CommandError::MissingRequiredArguments)
         ));
     }
@@ -272,7 +273,7 @@ mod tests {
     #[test]
     fn command_err_get_missing_key() {
         assert!(matches!(
-            Command::try_from("get"),
+            "get".parse::<Command>(),
             Err(CommandError::MissingRequiredArguments)
         ));
     }
@@ -280,7 +281,7 @@ mod tests {
     #[test]
     fn command_err_delete_missing_key() {
         assert!(matches!(
-            Command::try_from("delete"),
+            "delete".parse::<Command>(),
             Err(CommandError::MissingRequiredArguments)
         ));
     }
@@ -288,7 +289,7 @@ mod tests {
     #[test]
     fn command_err_set_too_many_arguments() {
         assert!(matches!(
-            Command::try_from("set a b c"),
+            "set a b c".parse::<Command>(),
             Err(CommandError::TooManyArguments)
         ));
     }
@@ -296,7 +297,7 @@ mod tests {
     #[test]
     fn command_err_get_too_many_arguments() {
         assert!(matches!(
-            Command::try_from("get a b"),
+            "get a b".parse::<Command>(),
             Err(CommandError::TooManyArguments)
         ));
     }
@@ -304,7 +305,7 @@ mod tests {
     #[test]
     fn command_err_delete_too_many_arguments() {
         assert!(matches!(
-            Command::try_from("delete a b"),
+            "delete a b".parse::<Command>(),
             Err(CommandError::TooManyArguments)
         ));
     }
@@ -312,7 +313,7 @@ mod tests {
     #[test]
     fn command_err_unrecognized_command() {
         assert!(matches!(
-            Command::try_from("foo"),
+            "foo".parse::<Command>(),
             Err(CommandError::UnrecognizedCommand)
         ));
     }

@@ -1,7 +1,7 @@
 //! The interactive CLI: a read-eval-print loop over stdin and stdout against the
 //! store in `data/`.
 
-use std::io::{self, BufReader};
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use chickadee::log::{DATA_PATH, Log, SSTABLES_PATH, WAL_PATH};
@@ -16,7 +16,7 @@ fn repl() -> anyhow::Result<()> {
         SSTABLES_PATH,
         /* truncate */ false,
     )?));
-    let mut runner = Runner::new(BufReader::new(io::stdin().lock()), io::stdout().lock());
+    let mut runner = Runner::new(io::stdin().lock(), io::stdout().lock());
     runner.run(log)
 }
 

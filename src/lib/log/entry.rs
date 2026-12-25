@@ -1,4 +1,9 @@
+use std::io::{Read, Seek, Write};
+
 use wincode::{SchemaRead, SchemaWrite};
+
+use super::header::reader::HeaderReader;
+use super::header::writer::HeaderWriter;
 
 /// What gets written to the WAL and `SSTable`s.
 #[derive(Debug, SchemaRead, SchemaWrite, Clone, PartialEq)]
@@ -40,6 +45,30 @@ impl Entry {
     /// Builds a `Delete` tombstone.
     pub fn delete(key: impl Into<String>) -> Self {
         Self::Delete { key: key.into() }
+    }
+
+    /// Appends the entry to `log` behind the header every record on disk carries: magic
+    /// `CD`, CRC32 of the payload, then the payload's length.
+    ///
+    /// Writes at the end wherever the cursor stands, and does not sync.
+    ///
+    /// # Errors
+    ///
+    /// An entry that does not serialize, or any I/O error from writing to `log`.
+    pub fn append_to(&self, log: &mut (impl Write + Seek)) -> anyhow::Result<()> {
+        log.header_write(self)
+    }
+
+    /// Reads the next whole entry in `log` from the cursor and leaves the cursor after it.
+    ///
+    /// Bytes that fail the header's checks are skipped, so a record cut short by a crash is
+    /// never returned. `None` once no whole entry is left.
+    ///
+    /// # Errors
+    ///
+    /// Any I/O error from reading `log`.
+    pub fn read_next(log: &mut (impl Read + Seek)) -> anyhow::Result<Option<Self>> {
+        log.header_read_next()
     }
 }
 

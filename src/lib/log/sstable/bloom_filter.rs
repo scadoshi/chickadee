@@ -76,6 +76,18 @@ impl BloomFilter {
                 .is_none_or(|byte| byte & 1 << (pos % 8) != 0)
         })
     }
+
+    /// Every bit in position order, without the padding that fills the last byte.
+    pub(super) fn bits(&self) -> impl Iterator<Item = bool> {
+        self.iter()
+            .flat_map(|byte| (0..8).map(move |bit| byte & 1 << bit != 0))
+            .take(self.bit_count)
+    }
+
+    /// The 7 positions `key` picks in this filter.
+    pub(super) fn positions(&self, key: &[u8]) -> impl Iterator<Item = usize> {
+        positions(key, self.bit_count)
+    }
 }
 
 /// Extension trait for reading a [`BloomFilter`] from the footer of an `SSTable` file.

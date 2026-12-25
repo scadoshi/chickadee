@@ -108,6 +108,7 @@ src/
     server.rs         TCP server entry point
 tests/
   server.rs           Integration tests (spawns server, connects via TcpStream)
+  in_memory.rs        Integration tests (a log and an SSTable held in memory)
 ```
 
 Data is stored in `data/` in the working directory, created on first run.

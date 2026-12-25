@@ -70,6 +70,20 @@ impl<F: Read + Seek> SSTable<F> {
         self.bloom_filter.may_contain(key.as_bytes())
     }
 
+    /// The bits of this file's bloom filter in position order, `true` where a key set one.
+    pub fn filter_bits(&self) -> impl Iterator<Item = bool> {
+        self.bloom_filter.bits()
+    }
+
+    /// The 7 positions `key` picks in this file's bloom filter, as indexes into
+    /// [`filter_bits`](Self::filter_bits).
+    ///
+    /// [`may_contain`](Self::may_contain) is `true` when all of them are set. In a small
+    /// filter a key can pick the same position more than once.
+    pub fn filter_positions(&self, key: &str) -> impl Iterator<Item = usize> {
+        self.bloom_filter.positions(key.as_bytes())
+    }
+
     /// `None` once the cursor reaches the bloom filter footer.
     ///
     /// # Errors
